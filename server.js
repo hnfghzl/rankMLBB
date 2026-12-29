@@ -24,8 +24,10 @@ const useRedis = Boolean(process.env.KV_REST_API_URL && process.env.KV_REST_API_
 if (process.env.VERCEL && (!useRedis || !process.env.REDIS_URL)) {
   throw new Error('Vercel deployment requires the connected Upstash Redis environment variables.');
 }
-if (process.env.VERCEL && (!process.env.CONTROL_TOKEN || process.env.CONTROL_TOKEN.length < 32)) {
-  throw new Error('Vercel deployment requires a CONTROL_TOKEN of at least 32 characters.');
+const controlConfigured = !process.env.VERCEL ||
+  Boolean(process.env.CONTROL_TOKEN && process.env.CONTROL_TOKEN.length >= 32);
+if (!controlConfigured) {
+  console.error('CONTROL_TOKEN is missing or too short; overlay controls are disabled.');
 }
 
 const redis = useRedis ? Redis.fromEnv() : null;
@@ -118,7 +120,10 @@ require('./ml')(app, express, simpan);
 
 io.on('connection', (socket) => {
   const controlToken = socket.handshake.auth && socket.handshake.auth.controlToken;
-  socket.emit('control:status', { authorized: isControlAuthorized(controlToken) });
+  socket.emit('control:status', {
+    authorized: isControlAuthorized(controlToken),
+    configured: controlConfigured,
+  });
 
   redisReady.then((ready) => {
     if (!ready) throw new Error('Redis realtime adapter is unavailable.');

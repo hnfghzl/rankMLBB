@@ -268,16 +268,18 @@
   document.getElementById('reset').onclick = () => kirim({ win: 0, lose: 0 });
 
   const el = (i) => document.getElementById(i);
-  const setControlEnabled = (enabled) => {
+  const setControlEnabled = (enabled, configured = true) => {
     canControl = enabled;
     document.querySelectorAll('.requires-control').forEach((control) => { control.disabled = !enabled; });
     el('bLookup').disabled = !enabled;
     el('bKode').disabled = !enabled;
     el('bLogin').disabled = !enabled;
     el('kode').disabled = !enabled;
-    el('pesanAuth').textContent = enabled
-      ? 'Kontrol aktif untuk sesi browser ini.'
-      : 'Token belum valid. Masukkan token untuk mengubah data overlay.';
+    el('pesanAuth').textContent = !configured
+      ? 'Kontrol belum dikonfigurasi di server. Tambahkan CONTROL_TOKEN di Vercel.'
+      : enabled
+        ? 'Kontrol aktif untuk sesi browser ini.'
+        : 'Token belum valid. Masukkan token untuk mengubah data overlay.';
   };
   setControlEnabled(false);
   el('unlockControl').onclick = () => {
@@ -365,7 +367,9 @@
     for (const k of ['bintang','target','win','lose']) document.getElementById(k).value = s[k];
     el('pesanState').textContent = '';
   });
-  socket.on('control:status', ({ authorized } = {}) => setControlEnabled(Boolean(authorized)));
+  socket.on('control:status', ({ authorized, configured } = {}) => {
+    setControlEnabled(Boolean(authorized), configured !== false);
+  });
   socket.on('state:error', ({ pesan } = {}) => {
     el('pesanState').textContent = pesan || 'Gagal menyimpan perubahan overlay.';
   });
