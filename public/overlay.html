@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<title>Overlay Rank MLBB</title>
+<style>
+  body { margin: 0; background: transparent; font-family: "Segoe UI", sans-serif; color: #fff; }
+  .box { display: inline-flex; align-items: center; gap: 16px; margin: 12px; padding: 14px 24px 14px 16px;
+         background: #0f172e; border: 2px solid #8a6d2f; border-radius: 16px; }
+  .logo { width: 96px; height: 96px; display: grid; place-items: center; font-size: 72px; color: #f5c451; }
+  .logo img { width: 100%; height: 100%; object-fit: contain; }
+  .info { min-width: 220px; }
+  .tier { font-size: 24px; font-weight: 800; color: #f5c451; }
+  .star { font-size: 18px; color: #9aa4bd; }
+  .star i { font-style: normal; font-size: 26px; color: #f5c451; }
+  .star b { font-size: 36px; color: #fff; }
+  .bar { height: 7px; background: #2a3452; border-radius: 4px; overflow: hidden; }
+  #isi { height: 100%; width: 0; background: #f5c451; transition: width .4s; }
+  .skor { display: flex; gap: 12px; margin-top: 8px; font-size: 16px; font-weight: 700; }
+  .skor b { font-size: 19px; color: #fff; }
+  .w { color: #f5c451; } .l { color: #f87171; border-left: 2px solid #2a3452; padding-left: 12px; }
+</style>
+<div class="box">
+  <div class="logo"><img id="rankIcon" alt="" hidden><span id="rankFallback">★</span></div>
+  <div class="info">
+    <div class="tier" id="tier"></div>
+    <div class="star"><i>★</i> <b id="bintang"></b> / <span id="target"></span></div>
+    <div class="bar"><div id="isi"></div></div>
+    <div class="skor"><span class="w">WIN <b id="win"></b></span><span class="l">LOSE <b id="lose"></b></span></div>
+  </div>
+</div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+  const rankIcons = {
+    warrior: 'https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fgms%2Fimage%2Fe8659ed5040a378701beca13ebdc4fba.png',
+    elite: 'https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fgms%2Fimage%2Fa59c039465d5f17165243026c42b9d2c.png',
+    master: 'https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fgms%2Fimage%2Fca966487da98a5e2732f4c56a05f33d2.png',
+    grandmaster: 'https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fgms%2Fimage%2Fd5e6df23d867833a204b82e44836bd8a.png',
+    epic: 'https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fgms%2Fimage%2Fc9aaf42eb6c6f759d13b1d4da35335b7.png',
+    legend: 'https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fgms%2Fimage%2Fc1aa051fd25d3b88b7b2b9ac145b2b52.png',
+    mythic: 'https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fgms%2Fimage%2F641379610654942449fa3d5cf633d38c.png',
+    honor: 'https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fgms%2Fimage%2F078ee96145da945b0cbbb8e2a48ca7c9.png',
+    glory: 'https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fgms%2Fimage%2Facc8347c7284e6d9caa09d3b3f8e0948.png',
+    immortal: 'https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fgms%2Fimage%2F191257b84f57be74430d1964c4b01c8b.png'
+  };
+  const iconForTier = {
+    warrior: 'warrior',
+    elite: 'elite',
+    master: 'master',
+    grandmaster: 'grandmaster',
+    epic: 'epic',
+    legend: 'legend',
+    mythic: 'mythic',
+    'mythical honor': 'honor',
+    'mythical glory': 'glory',
+    'mythical immortal': 'immortal'
+  };
+  const rankIcon = document.getElementById('rankIcon');
+  const rankFallback = document.getElementById('rankFallback');
+  rankIcon.onerror = () => {
+    rankIcon.hidden = true;
+    rankFallback.hidden = false;
+  };
+  io().on('state', (s) => {
+    document.getElementById('tier').textContent = s.rankName || s.tier;
+    const iconKey = s.rankIcon || iconForTier[String(s.tier).toLowerCase()];
+    if (rankIcons[iconKey]) {
+      if (rankIcon.dataset.iconKey !== iconKey) {
+        rankIcon.dataset.iconKey = iconKey;
+        rankIcon.src = rankIcons[iconKey];
+      }
+      rankIcon.hidden = false;
+      rankFallback.hidden = true;
+    } else {
+      rankIcon.hidden = true;
+      rankFallback.hidden = false;
+    }
+    for (const k of ['bintang','target','win','lose']) document.getElementById(k).textContent = s[k];
+    document.querySelector('.star').hidden = Boolean(s.rankName);
+    document.querySelector('.bar').hidden = Boolean(s.rankName);
+    document.getElementById('isi').style.width = Math.min(100, s.bintang / s.target * 100) + '%';
+  });
+</script>
+</html>
