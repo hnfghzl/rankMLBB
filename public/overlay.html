@@ -60,7 +60,8 @@
     rankIcon.hidden = true;
     rankFallback.hidden = false;
   };
-  io().on('state', (s) => {
+  const socket = io({ transports: ['websocket'] });
+  socket.on('state', (s) => {
     document.getElementById('tier').textContent = s.rankName || s.tier;
     const iconKey = s.rankIcon || iconForTier[String(s.tier).toLowerCase()];
     if (rankIcons[iconKey]) {
@@ -79,5 +80,6 @@
     document.querySelector('.bar').hidden = Boolean(s.rankName);
     document.getElementById('isi').style.width = Math.min(100, s.bintang / s.target * 100) + '%';
   });
+  socket.on('state:error', (error) => console.error(error.pesan));
 </script>
 </html>

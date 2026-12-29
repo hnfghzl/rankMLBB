@@ -111,6 +111,9 @@
   .secondary-button { width: 100%; }
   .rank-panel { grid-column: 2; grid-row: 1 / span 2; }
   .tier-field { margin-bottom: 22px; }
+  .control-access { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; margin-bottom: 20px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: rgba(8, 14, 26, .48); }
+  .control-access button { min-width: 132px; border-color: #47628b; color: #d7e5ff; font-weight: 700; }
+  .control-access .status { grid-column: 1 / -1; margin: 0; }
   #list { display: grid; gap: 10px; }
   .baris {
     display: grid;
@@ -138,6 +141,8 @@
     .overlay-link-row { flex-wrap: wrap; }
     .overlay-link-row input { flex-basis: 100%; }
     .overlay-link-row button, .overlay-link-row a { flex: 1; justify-content: center; }
+    .control-access { grid-template-columns: 1fr; }
+    .control-access .status { grid-column: auto; }
     .field-grid { grid-template-columns: 1fr; }
     .baris { grid-template-columns: minmax(78px, 1fr) 38px 76px 38px; gap: 6px; padding: 7px; }
     .baris button { width: 38px; min-height: 40px; }
@@ -210,28 +215,41 @@
         <h2 id="rank-title">Kontrol overlay</h2>
         <p>Atur tampilan rank dan jumlah statistik secara langsung.</p>
       </div>
+      <div class="control-access">
+        <div class="field">
+          <label for="controlToken">Token kontrol</label>
+          <input id="controlToken" type="password" autocomplete="current-password" placeholder="Masukkan token rahasia">
+        </div>
+        <button id="unlockControl">Aktifkan kontrol</button>
+        <p class="status" id="pesanAuth" role="status">Kontrol terkunci hingga token divalidasi.</p>
+      </div>
       <div class="field tier-field">
         <label for="tier">Tier rank</label>
-        <select id="tier" aria-label="Tier"></select>
+        <select id="tier" class="requires-control" aria-label="Tier"></select>
       </div>
       <div id="list"></div>
+      <p class="status" id="pesanState" role="status"></p>
       <button class="danger-button" id="reset">Reset WIN/LOSE</button>
     </section>
   </div>
 </main>
 <script src="/socket.io/socket.io.js"></script>
 <script>
-  const socket = io();
+  let canControl = false;
+  const socket = io({
+    transports: ['websocket'],
+    auth: (callback) => callback({ controlToken: sessionStorage.getItem('controlToken') || '' }),
+  });
   let s;
   const tiers = ['Warrior','Elite','Master','Grandmaster','Epic','Legend','Mythic','Mythical Honor','Mythical Glory','Mythical Immortal'];
   const tier = document.getElementById('tier');
   tiers.forEach((t) => tier.add(new Option(t)));
 
-  const kirim = (ubah) => s && socket.emit('update', { ...s, ...ubah });
+  const kirim = (ubah) => canControl && s && socket.emit('update', { ...s, ...ubah });
   for (const [k, label] of [['bintang','Bintang'],['target','Target bintang'],['win','Win'],['lose','Lose']]) {
     const row = document.createElement('div');
     row.className = 'baris';
-    row.innerHTML = `<span>${label}</span><button>−</button><input id="${k}" type="number" min="0" max="9999" step="1" aria-label="${label}"><button>+</button>`;
+    row.innerHTML = `<span>${label}</span><button class="requires-control">−</button><input id="${k}" class="requires-control" type="number" min="0" max="9999" step="1" aria-label="${label}"><button class="requires-control">+</button>`;
     const [min, input, plus] = [row.children[1], row.children[2], row.children[3]];
     const resetRank = k === 'bintang' || k === 'target' ? { rankName: '', rankIcon: '' } : {};
     min.onclick = () => kirim({ [k]: s[k] - 1, ...resetRank });
@@ -250,6 +268,26 @@
   document.getElementById('reset').onclick = () => kirim({ win: 0, lose: 0 });
 
   const el = (i) => document.getElementById(i);
+  const setControlEnabled = (enabled) => {
+    canControl = enabled;
+    document.querySelectorAll('.requires-control').forEach((control) => { control.disabled = !enabled; });
+    el('bLookup').disabled = !enabled;
+    el('bKode').disabled = !enabled;
+    el('bLogin').disabled = !enabled;
+    el('kode').disabled = !enabled;
+    el('pesanAuth').textContent = enabled
+      ? 'Kontrol aktif untuk sesi browser ini.'
+      : 'Token belum valid. Masukkan token untuk mengubah data overlay.';
+  };
+  setControlEnabled(false);
+  el('unlockControl').onclick = () => {
+    const token = el('controlToken').value.trim();
+    sessionStorage.setItem('controlToken', token);
+    el('pesanAuth').textContent = 'Memeriksa token...';
+    socket.auth = (callback) => callback({ controlToken: token });
+    socket.disconnect();
+    socket.connect();
+  };
   el('overlayUrl').value = `${window.location.origin}/overlay.html`;
   el('copyOverlay').onclick = async () => {
     try {
@@ -277,7 +315,10 @@
     hasil.hidden = true;
     try {
       const res = await fetch('/ml/lookup', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: {
+          'Content-Type': 'application/json',
+          'X-Control-Token': sessionStorage.getItem('controlToken') || '',
+        },
         body: JSON.stringify({ id: el('id').value.trim(), server: el('server').value.trim() }),
       });
       const data = await bacaJson(res);
@@ -304,7 +345,10 @@
       status.textContent = 'Memproses...';
       try {
         const res = await fetch('/ml/' + rute, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: {
+            'Content-Type': 'application/json',
+            'X-Control-Token': sessionStorage.getItem('controlToken') || '',
+          },
           body: JSON.stringify({ id: el('id').value, server: el('server').value, kode: el('kode').value }),
         });
         const data = await bacaJson(res);
@@ -319,6 +363,14 @@
     s = baru;
     tier.value = s.tier;
     for (const k of ['bintang','target','win','lose']) document.getElementById(k).value = s[k];
+    el('pesanState').textContent = '';
+  });
+  socket.on('control:status', ({ authorized } = {}) => setControlEnabled(Boolean(authorized)));
+  socket.on('state:error', ({ pesan } = {}) => {
+    el('pesanState').textContent = pesan || 'Gagal menyimpan perubahan overlay.';
+  });
+  socket.on('connect_error', () => {
+    el('pesanState').textContent = 'Koneksi realtime gagal. Periksa koneksi internet lalu muat ulang halaman.';
   });
 </script>
 </html>

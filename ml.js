@@ -2,6 +2,8 @@
 const API = 'https://arena.fastapicloud.dev/api';
 const LOOKUP_API = 'https://api.rantey.com/v1/mlbb';
 const NAMA = ['Warrior', 'Elite', 'Master', 'Grandmaster', 'Epic', 'Legend'];
+const { metric } = require('@vercel/functions');
+const isControlAuthorized = require('./control-auth');
 const IKON_RANK = [
   [10, 'warrior'],
   [25, 'elite'],
@@ -21,10 +23,18 @@ function ikonRank(level) {
 }
 
 async function panggil(url, opsi = {}) {
-  const res = await fetch(API + url, { ...opsi, signal: AbortSignal.timeout(15000) });
-  const j = await res.json().catch(() => ({}));
-  if (!res.ok || j.code !== 0) throw new Error(j.msg || j.message || `API error ${res.status}`);
-  return j.data;
+  const startedAt = performance.now();
+  let outcome = 'error';
+  try {
+    const res = await fetch(API + url, { ...opsi, signal: AbortSignal.timeout(15000) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || j.code !== 0) throw new Error(j.msg || j.message || `API error ${res.status}`);
+    outcome = 'success';
+    return j.data;
+  } finally {
+    metric('mlbb.rone_api.requests', 1, { outcome });
+    metric('mlbb.rone_api.duration_ms', performance.now() - startedAt);
+  }
 }
 
 function hitungRank(level, ranks) {
@@ -54,6 +64,10 @@ module.exports = (app, express, ubah) => {
   app.use('/ml', express.json());
 
   const rute = (nama, fn) => app.post('/ml/' + nama, async (req, res) => {
+    if (!isControlAuthorized(req.get('X-Control-Token'))) {
+      res.status(401).json({ pesan: 'Masukkan token kontrol yang benar untuk menggunakan kontrol akun.' });
+      return;
+    }
     try {
       const hasil = await fn(req.body);
       res.json(typeof hasil === 'string' ? { pesan: hasil } : hasil);
@@ -77,58 +91,66 @@ module.exports = (app, express, ubah) => {
       throw e;
     }
 
-    let response;
+    const startedAt = performance.now();
+    let outcome = 'error';
     try {
-      response = await fetch(`${LOOKUP_API}/${encodeURIComponent(id)}/${encodeURIComponent(server)}`, {
-        headers: { 'X-Api-Key': process.env.RANTEY_API_KEY },
-        signal: AbortSignal.timeout(15000),
-      });
-    } catch (e) {
-      const error = new Error('Layanan pencarian rank tidak dapat dihubungi. Coba lagi nanti.');
-      error.statusCode = 502;
-      throw error;
-    }
+      let response;
+      try {
+        response = await fetch(`${LOOKUP_API}/${encodeURIComponent(id)}/${encodeURIComponent(server)}`, {
+          headers: { 'X-Api-Key': process.env.RANTEY_API_KEY },
+          signal: AbortSignal.timeout(15000),
+        });
+      } catch (e) {
+        const error = new Error('Layanan pencarian rank tidak dapat dihubungi. Coba lagi nanti.');
+        error.statusCode = 502;
+        throw error;
+      }
 
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result.success || !result.data || !result.data.rank || !result.data.rank.current) {
-      const error = new Error(result.message || result.error || `Layanan pencarian rank gagal (${response.status}).`);
-      error.statusCode = response.status === 429 ? 429 : 502;
-      throw error;
-    }
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success || !result.data || !result.data.rank || !result.data.rank.current) {
+        const error = new Error(result.message || result.error || `Layanan pencarian rank gagal (${response.status}).`);
+        error.statusCode = response.status === 429 ? 429 : 502;
+        throw error;
+      }
 
-    const { data } = result;
-    const overall = data.statistics && data.statistics.overall;
-    const totalMatches = Number(overall && overall.totalMatches);
-    const winMatches = Number(overall && overall.winMatches);
-    const statsAvailable = Boolean(overall) &&
-      Number.isSafeInteger(totalMatches) &&
-      Number.isSafeInteger(winMatches) &&
-      totalMatches >= 0 && winMatches >= 0 && winMatches <= totalMatches;
-    const mythicPoints = Number(data.rank.mythicPoints) || 0;
-    const rank = data.rank.current.tierName || data.rank.current.majorTier || 'Rank tidak tersedia';
-    const rankName = mythicPoints > 0 ? `${rank} · ${mythicPoints}★` : rank;
-    const rankIcon = ikonRank(Number(data.rank.current.rankId));
-    const updates = { rankName, rankIcon };
-    if (statsAvailable) {
-      updates.win = winMatches;
-      updates.lose = totalMatches - winMatches;
-    }
-    ubah(updates);
+      const { data } = result;
+      const overall = data.statistics && data.statistics.overall;
+      const totalMatches = Number(overall && overall.totalMatches);
+      const winMatches = Number(overall && overall.winMatches);
+      const statsAvailable = Boolean(overall) &&
+        Number.isSafeInteger(totalMatches) &&
+        Number.isSafeInteger(winMatches) &&
+        totalMatches >= 0 && winMatches >= 0 && winMatches <= totalMatches;
+      const mythicPoints = Number(data.rank.mythicPoints) || 0;
+      const rank = data.rank.current.tierName || data.rank.current.majorTier || 'Rank tidak tersedia';
+      const rankName = mythicPoints > 0 ? `${rank} · ${mythicPoints}★` : rank;
+      const rankIcon = ikonRank(Number(data.rank.current.rankId));
+      const updates = { rankName, rankIcon };
+      if (statsAvailable) {
+        updates.win = winMatches;
+        updates.lose = totalMatches - winMatches;
+      }
+      await ubah(updates);
+      outcome = 'success';
 
-    return {
-      pesan: statsAvailable
-        ? 'Rank dan statistik total WIN/LOSE berhasil ditemukan.'
-        : 'Rank ditemukan, tetapi statistik WIN/LOSE tidak tersedia; nilai overlay tidak diubah.',
-      pemain: {
-        nama: data.username || 'Nama tidak tersedia',
-        rank,
-        rankIcon,
-        level: data.level,
-        mythicPoints,
-        win: statsAvailable ? winMatches : null,
-        lose: statsAvailable ? totalMatches - winMatches : null,
-      },
-    };
+      return {
+        pesan: statsAvailable
+          ? 'Rank dan statistik total WIN/LOSE berhasil ditemukan.'
+          : 'Rank ditemukan, tetapi statistik WIN/LOSE tidak tersedia; nilai overlay tidak diubah.',
+        pemain: {
+          nama: data.username || 'Nama tidak tersedia',
+          rank,
+          rankIcon,
+          level: data.level,
+          mythicPoints,
+          win: statsAvailable ? winMatches : null,
+          lose: statsAvailable ? totalMatches - winMatches : null,
+        },
+      };
+    } finally {
+      metric('mlbb.rantey_api.requests', 1, { outcome });
+      metric('mlbb.rantey_api.duration_ms', performance.now() - startedAt);
+    }
   });
 
   rute('kode', async ({ id, server }) => {
@@ -145,20 +167,22 @@ module.exports = (app, express, ubah) => {
 
     const sinkron = async () => {
       const info = await panggil('/user/info', auth);
-      ubah(hitungRank(info.rank_level, ranks));
+      await ubah(hitungRank(info.rank_level, ranks));
       // Endpoint statistik berstatus deprecated: kalau gagal, win/lose tetap manual
       try {
         const s = await panggil('/user/stats', auth);
         const kini = { win: s.wc, lose: s.tc - s.wc };
         awal = awal || kini;
-        ubah({ win: kini.win - awal.win, lose: kini.lose - awal.lose });
+        await ubah({ win: kini.win - awal.win, lose: kini.lose - awal.lose });
         return 'Tersambung. Rank dan WIN/LOSE disinkron tiap 1 menit.';
       } catch (e) {
         return 'Rank tersambung, tapi WIN/LOSE gagal: ' + e.message;
       }
     };
     const pesan = await sinkron();
-    timer = setInterval(() => sinkron().catch((e) => console.error(e.message)), 60000);
+    if (!process.env.VERCEL) {
+      timer = setInterval(() => sinkron().catch((e) => console.error(e.message)), 60000);
+    }
     return pesan;
   });
 };
