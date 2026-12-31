@@ -3,9 +3,33 @@
 <meta charset="utf-8">
 <title>Overlay Rank MLBB</title>
 <style>
+  @property --border-angle {
+    syntax: "<angle>";
+    inherits: false;
+    initial-value: 0deg;
+  }
   body { margin: 0; background: transparent; font-family: "Segoe UI", sans-serif; color: #fff; }
   .box { display: inline-flex; align-items: center; gap: 16px; margin: 12px; padding: 14px 24px 14px 16px;
-         background: #0f172e; border: 2px solid #8a6d2f; border-radius: 16px; }
+         --rank-color: #f5c451; --border-angle: 0deg; position: relative; border: 2px solid transparent; border-radius: 16px;
+         background: linear-gradient(#0f172e,#0f172e) padding-box,
+           conic-gradient(from var(--border-angle),var(--rank-color) 0deg 320deg,#fff 334deg,var(--rank-color) 348deg 360deg) border-box;
+         box-shadow: 0 0 14px var(--rank-color); animation: rotate-rank-light 3s linear infinite; }
+  .box.rank-up { animation: rotate-rank-light 3s linear infinite, rank-up-burst 1.2s ease-out; }
+  .box.rank-up .logo img,.box.rank-up #rankFallback {
+    animation: rank-icon-pop .9s cubic-bezier(.2,.8,.2,1) 1.2s both;
+  }
+  @keyframes rotate-rank-light { to { --border-angle: 360deg; } }
+  @keyframes rank-up-burst {
+    0%,100% { filter: brightness(1); box-shadow: 0 0 14px var(--rank-color); }
+    24% { filter: brightness(1.8); box-shadow: 0 0 42px var(--rank-color),0 0 70px var(--rank-color); }
+    58% { filter: brightness(1.25); box-shadow: 0 0 28px var(--rank-color); }
+  }
+  @keyframes rank-icon-pop {
+    0%,100% { transform: scale(1); }
+    42% { transform: scale(1.2); }
+    72% { transform: scale(.96); }
+  }
+  body.preview .box { margin: 20px; transform-origin: top left; }
   .logo { width: 96px; height: 96px; display: grid; place-items: center; font-size: 72px; color: #f5c451; }
   .logo img { width: 100%; height: 100%; object-fit: contain; }
   .info { min-width: 220px; }
@@ -18,6 +42,9 @@
   .skor { display: flex; gap: 12px; margin-top: 8px; font-size: 16px; font-weight: 700; }
   .skor b { font-size: 19px; color: #fff; }
   .w { color: #f5c451; } .l { color: #f87171; border-left: 2px solid #2a3452; padding-left: 12px; }
+  @media (prefers-reduced-motion: reduce) {
+    .box,.box.rank-up,.box.rank-up .logo img,.box.rank-up #rankFallback { animation: none; }
+  }
 </style>
 <div class="box">
   <div class="logo"><img id="rankIcon" alt="" hidden><span id="rankFallback">★</span></div>
@@ -28,7 +55,7 @@
     <div class="skor"><span class="w">WIN <b id="win"></b></span><span class="l">LOSE <b id="lose"></b></span></div>
   </div>
 </div>
-<script src="/socket.io/socket.io.js"></script>
+<script src="/api/socket-io/socket.io/socket.io.js"></script>
 <script>
   const rankIcons = {
     warrior: 'https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fgms%2Fimage%2Fe8659ed5040a378701beca13ebdc4fba.png',
@@ -54,16 +81,63 @@
     'mythical glory': 'glory',
     'mythical immortal': 'immortal'
   };
+  const rankColors = {
+    warrior: '#45d8ed',
+    elite: '#40d786',
+    master: '#6d68ff',
+    grandmaster: '#ff9a32',
+    epic: '#28d17c',
+    legend: '#fdd835',
+    mythic: '#b338ff',
+    honor: '#ff35b9',
+    glory: '#ffbf36',
+    immortal: '#ff492b'
+  };
+  const divisionLabels = { 1: 'I', 2: 'II', 3: 'III' };
   const rankIcon = document.getElementById('rankIcon');
   const rankFallback = document.getElementById('rankFallback');
+  const overlayBox = document.querySelector('.box');
+  let previousRankState;
+  let rankUpTimer;
+  const overlayParams = new URLSearchParams(window.location.search);
+  if (overlayParams.get('preview') === '1') {
+    const box = document.querySelector('.box');
+    const fitPreview = () => {
+      const scale = Math.max(0.1, Math.min(1, (window.innerWidth - 40) / box.offsetWidth));
+      box.style.transform = `scale(${scale})`;
+    };
+    document.body.classList.add('preview');
+    fitPreview();
+    window.addEventListener('resize', fitPreview);
+  }
   rankIcon.onerror = () => {
     rankIcon.hidden = true;
     rankFallback.hidden = false;
   };
-  const socket = io({ transports: ['websocket'] });
+  const overlayId = overlayParams.get('streamer');
+  const socket = io({
+    path: '/api/socket-io/socket.io',
+    transports: ['websocket'],
+    auth: { overlayId },
+  });
   socket.on('state', (s) => {
-    document.getElementById('tier').textContent = s.rankName || s.tier;
+    const promoted = previousRankState &&
+      Number.isSafeInteger(s.rankProgress) &&
+      Number.isSafeInteger(previousRankState.rankProgress) &&
+      s.rankProgress > previousRankState.rankProgress &&
+      (s.tier !== previousRankState.tier || s.division !== previousRankState.division);
+    previousRankState = s;
+    if (promoted) {
+      overlayBox.classList.remove('rank-up');
+      void overlayBox.offsetWidth;
+      overlayBox.classList.add('rank-up');
+      clearTimeout(rankUpTimer);
+      rankUpTimer = setTimeout(() => overlayBox.classList.remove('rank-up'), 2300);
+    }
+    const tierLabel = s.division ? `${s.tier} ${divisionLabels[s.division] || ''}`.trim() : s.tier;
+    document.getElementById('tier').textContent = s.rankName || tierLabel;
     const iconKey = s.rankIcon || iconForTier[String(s.tier).toLowerCase()];
+    overlayBox.style.setProperty('--rank-color', rankColors[iconKey] || rankColors.mythic);
     if (rankIcons[iconKey]) {
       if (rankIcon.dataset.iconKey !== iconKey) {
         rankIcon.dataset.iconKey = iconKey;
@@ -80,6 +154,9 @@
     document.querySelector('.bar').hidden = Boolean(s.rankName);
     document.getElementById('isi').style.width = Math.min(100, s.bintang / s.target * 100) + '%';
   });
-  socket.on('state:error', (error) => console.error(error.pesan));
+  socket.on('state:error', (error) => {
+    document.getElementById('tier').textContent = error.pesan || 'Overlay tidak ditemukan';
+    console.error(error.pesan);
+  });
 </script>
 </html>
