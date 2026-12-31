@@ -235,7 +235,7 @@
     <button class="primary" id="continueToDashboard" type="button">Lanjut ke dashboard</button>
   </dialog>
 </main>
-<script src="/api/socket-io/socket.io/socket.io.js"></script>
+<script src="/socket.io/socket.io.js"></script>
 <script>
   const el = (id) => document.getElementById(id);
   const tiers = ['Warrior','Elite','Master','Grandmaster','Epic','Legend','Mythic','Mythical Honor','Mythical Glory','Mythical Immortal'];
@@ -319,7 +319,6 @@
   function connectSocket() {
     if (socket) socket.disconnect();
     socket = io({
-      path: '/api/socket-io/socket.io',
       transports: ['websocket'],
     });
     socket.on('control:status', ({ authorized: allowed } = {}) => setAuthorized(Boolean(allowed)));

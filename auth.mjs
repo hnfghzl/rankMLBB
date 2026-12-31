@@ -14,11 +14,17 @@ if (databaseUrl.protocol !== 'mysql:' || !databaseUrl.pathname.slice(1)) {
   throw new Error('MYSQL_URL must use mysql:// and include a database name.');
 }
 
+const vercelProductionUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
+  ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+  : undefined;
 const vercelDeploymentUrl = process.env.VERCEL_URL
   ? `https://${process.env.VERCEL_URL}`
   : undefined;
+const vercelUrl = process.env.VERCEL_ENV === 'production'
+  ? (vercelProductionUrl || vercelDeploymentUrl)
+  : (vercelDeploymentUrl || vercelProductionUrl);
 const baseURL = process.env.BETTER_AUTH_URL ||
-  vercelDeploymentUrl ||
+  vercelUrl ||
   `http://localhost:${process.env.PORT || 3000}`;
 const useMysqlTls = Boolean(process.env.VERCEL) || process.env.MYSQL_SSL === 'true';
 
@@ -39,6 +45,7 @@ export const auth = betterAuth({
   baseURL,
   trustedOrigins: [...new Set([
     process.env.BETTER_AUTH_URL,
+    vercelProductionUrl,
     vercelDeploymentUrl,
     baseURL,
   ].filter(Boolean))],

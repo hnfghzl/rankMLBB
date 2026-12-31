@@ -18,14 +18,14 @@ This MySQL setup is for local Laragon development. The Vercel deployment does no
 
 ## Prepare for Vercel
 
-The project has Vercel Node.js function entrypoints for the HTTP API and Socket.IO, with static files served from `public/`. Vercel WebSockets use the WebSocket-only Socket.IO transport; the connection may close at the function duration limit and reconnect automatically.
+The project runs as a single Express + Socket.IO server (`server.js`) on Vercel Fluid Compute, with static files served from `public/`. Vercel WebSockets use the WebSocket-only Socket.IO transport on `/socket.io`; the connection may close at the function duration limit and reconnect automatically.
 
 Before deploying:
 
-1. Provision a hosted MySQL-compatible database reachable from Vercel. Do not use the local Laragon URL. Set `MYSQL_URL` in the Vercel project environment, or use the provider's `DATABASE_URL` if it supplies one.
+1. Provision a hosted MySQL-compatible database reachable from Vercel. Do not use the local Laragon URL. Set `DATABASE_URL` (or `MYSQL_URL`) as a Secret in the Vercel project environment.
 2. Provision hosted Redis and set `REDIS_URL`. It is required because the API and Socket.IO run as separate functions and use Redis to share realtime state updates.
 3. Set `BETTER_AUTH_SECRET` to a new random value of at least 32 characters and `BETTER_AUTH_URL` to the public site URL. Vercel deployment URLs are also trusted for preview deployments.
-4. Run `npm run db:migrate` against the hosted MySQL database before the first deployment to create the Better Auth tables. The migration command reads `.env`; use the hosted `MYSQL_URL` there temporarily and set `MYSQL_SSL=true` if the provider requires TLS. Vercel always requires verified MySQL TLS. The `streamer_state` table is initialized by the application.
+4. Before the first deployment, run the Better Auth migration against the hosted MySQL database. If `.env` points to local Laragon, create the ignored `.env.migrate` file with the hosted `MYSQL_URL` and `MYSQL_SSL=true`, then run `node --env-file=.env --env-file=.env.migrate ./node_modules/auth/dist/index.mjs migrate --config ./auth.mjs --yes`. Vercel always requires verified MySQL TLS. The `streamer_state` table is initialized by the application.
 5. Add those variables to Vercel's project settings, then deploy. Keep database and Redis credentials out of Git.
 
-`vercel.json` enables Fluid Compute, serves the static site from `public/`, and sets a 300-second function duration. This repository is prepared for Vercel but has not been deployed; hosted database and Redis resources still need to be provisioned and configured.
+`vercel.json` enables Fluid Compute, deploys functions to Singapore (`sin1`), and sets a 300-second function duration. Static assets remain in `public/`; leave `outputDirectory` unset for this Express app. A hosted MySQL-compatible database and Redis must be configured before the Vercel app can run.

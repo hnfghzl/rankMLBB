@@ -9,7 +9,6 @@ const { createStreamerStore } = require('./streamer-store');
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
-  path: process.env.VERCEL ? '/socket.io' : '/api/socket-io/socket.io',
   transports: ['websocket'],
 });
 
@@ -43,6 +42,13 @@ function respondError(res, message, error) {
   console.error(message, error.message);
   res.status(500).json({ pesan: message });
 }
+
+app.use((req, res, next) => {
+  ready.then(
+    () => next(),
+    (error) => respondError(res, 'Server gagal diinisialisasi.', error),
+  );
+});
 
 async function start() {
   const [{ auth, pool }, { toNodeHandler, fromNodeHeaders }] = await Promise.all([
@@ -81,105 +87,107 @@ async function start() {
     }
   });
 
-  io.on('connection', (socket) => {
-    async function getAuthorizedUserId() {
-      const userId = socket.data.userId;
-      if (!userId) throw new Error('Masuk ke akun untuk mengubah overlay.');
-
-      const session = await auth.api.getSession({
-        headers: fromNodeHeaders(socket.request.headers),
-      });
-      if (session?.user?.id !== userId) {
-        socket.disconnect(true);
-        throw new Error('Sesi berakhir. Masuk kembali untuk mengubah overlay.');
-      }
-      return userId;
-    }
-
-    async function applyUpdate(userId, updates) {
-      await store.update(userId, updates);
-    }
-
-    function reportUpdateError(error) {
-      console.error('Failed to save streamer state:', error.message);
-      socket.emit('state:error', { pesan: error.message || 'Gagal menyimpan perubahan overlay.' });
-    }
-
-    async function initializeSocket() {
-      const session = await auth.api.getSession({
-        headers: fromNodeHeaders(socket.request.headers),
-      });
-
-      if (session) {
-        const userId = session.user.id;
-        await store.ensureStreamer(userId);
-        socket.data.userId = userId;
-        await socket.join(`streamer:${userId}`);
-        socket.emit('control:status', { authorized: true, configured: true });
-        socket.emit('state', await store.getByUserId(userId));
-        return;
-      }
-
-      const authData = socket.handshake.auth || {};
-      const overlayId = authData.overlayId || socket.handshake.query.overlayId;
-      if (typeof overlayId !== 'string' || !/^[a-f0-9]{32}$/.test(overlayId)) {
-        socket.emit('control:status', { authorized: false, configured: true });
-        socket.emit('state:error', { pesan: 'Link overlay tidak valid.' });
-        socket.disconnect(true);
-        return;
-      }
-
-      const streamer = await store.getByOverlayId(overlayId);
-      if (!streamer) {
-        socket.emit('control:status', { authorized: false, configured: true });
-        socket.emit('state:error', { pesan: 'Link overlay tidak ditemukan.' });
-        socket.disconnect(true);
-        return;
-      }
-
-      await socket.join(`streamer:${streamer.userId}`);
-      socket.emit('control:status', { authorized: false, configured: true });
-      socket.emit('state', streamer.state);
-    }
-
-    initializeSocket().catch((error) => {
-      console.error('Failed to initialize streamer connection:', error.message);
-      socket.emit('state:error', { pesan: 'Gagal memuat overlay. Coba muat ulang halaman.' });
-      socket.disconnect(true);
-    });
-
-    socket.on('update', async (updates = {}) => {
-      try {
-        const userId = await getAuthorizedUserId();
-        await applyUpdate(userId, updates);
-      } catch (error) {
-        reportUpdateError(error);
-      }
-    });
-
-    socket.on('protected-lose', async () => {
-      try {
-        const userId = await getAuthorizedUserId();
-        await applyUpdate(userId, { protectedLose: true });
-      } catch (error) {
-        reportUpdateError(error);
-      }
-    });
-  });
-
-  server.on('error', (error) => {
-    console.error('HTTP server error:', error.message);
-  });
+  return { auth, store, fromNodeHeaders };
 }
+
+server.on('error', (error) => {
+  console.error('HTTP server error:', error.message);
+});
 
 const ready = start().catch((error) => {
   console.error('Server startup failed:', error.message);
   throw error;
 });
+ready.catch(() => {});
 
-module.exports = { server, ready };
+io.on('connection', (socket) => {
+  async function getAuthorizedUserId(auth, fromNodeHeaders) {
+    const userId = socket.data.userId;
+    if (!userId) throw new Error('Masuk ke akun untuk mengubah overlay.');
 
-if (require.main === module) {
+    const session = await auth.api.getSession({
+      headers: fromNodeHeaders(socket.request.headers),
+    });
+    if (session?.user?.id !== userId) {
+      socket.disconnect(true);
+      throw new Error('Sesi berakhir. Masuk kembali untuk mengubah overlay.');
+    }
+    return userId;
+  }
+
+  function reportUpdateError(error) {
+    console.error('Failed to save streamer state:', error.message);
+    socket.emit('state:error', { pesan: error.message || 'Gagal menyimpan perubahan overlay.' });
+  }
+
+  async function initializeSocket() {
+    const { auth, store, fromNodeHeaders } = await ready;
+    const session = await auth.api.getSession({
+      headers: fromNodeHeaders(socket.request.headers),
+    });
+
+    if (session) {
+      const userId = session.user.id;
+      await store.ensureStreamer(userId);
+      socket.data.userId = userId;
+      await socket.join(`streamer:${userId}`);
+      socket.emit('control:status', { authorized: true, configured: true });
+      socket.emit('state', await store.getByUserId(userId));
+      return;
+    }
+
+    const authData = socket.handshake.auth || {};
+    const overlayId = authData.overlayId || socket.handshake.query.overlayId;
+    if (typeof overlayId !== 'string' || !/^[a-f0-9]{32}$/.test(overlayId)) {
+      socket.emit('control:status', { authorized: false, configured: true });
+      socket.emit('state:error', { pesan: 'Link overlay tidak valid.' });
+      socket.disconnect(true);
+      return;
+    }
+
+    const streamer = await store.getByOverlayId(overlayId);
+    if (!streamer) {
+      socket.emit('control:status', { authorized: false, configured: true });
+      socket.emit('state:error', { pesan: 'Link overlay tidak ditemukan.' });
+      socket.disconnect(true);
+      return;
+    }
+
+    await socket.join(`streamer:${streamer.userId}`);
+    socket.emit('control:status', { authorized: false, configured: true });
+    socket.emit('state', streamer.state);
+  }
+
+  initializeSocket().catch((error) => {
+    console.error('Failed to initialize streamer connection:', error.message);
+    socket.emit('state:error', { pesan: 'Gagal memuat overlay. Coba muat ulang halaman.' });
+    socket.disconnect(true);
+  });
+
+  socket.on('update', async (updates = {}) => {
+    try {
+      const { auth, store, fromNodeHeaders } = await ready;
+      const userId = await getAuthorizedUserId(auth, fromNodeHeaders);
+      await store.update(userId, updates);
+    } catch (error) {
+      reportUpdateError(error);
+    }
+  });
+
+  socket.on('protected-lose', async () => {
+    try {
+      const { auth, store, fromNodeHeaders } = await ready;
+      const userId = await getAuthorizedUserId(auth, fromNodeHeaders);
+      await store.update(userId, { protectedLose: true });
+    } catch (error) {
+      reportUpdateError(error);
+    }
+  });
+});
+
+module.exports = server;
+
+if (require.main === module && !process.env.VERCEL) {
   ready.then(() => {
     const port = process.env.PORT || 3000;
     server.listen(port, '127.0.0.1', () => {

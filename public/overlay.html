@@ -55,7 +55,7 @@
     <div class="skor"><span class="w">WIN <b id="win"></b></span><span class="l">LOSE <b id="lose"></b></span></div>
   </div>
 </div>
-<script src="/api/socket-io/socket.io/socket.io.js"></script>
+<script src="/socket.io/socket.io.js"></script>
 <script>
   const rankIcons = {
     warrior: 'https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fgms%2Fimage%2Fe8659ed5040a378701beca13ebdc4fba.png',
@@ -93,7 +93,7 @@
     glory: '#ffbf36',
     immortal: '#ff492b'
   };
-  const divisionLabels = { 1: 'I', 2: 'II', 3: 'III' };
+  const divisionLabels = { 1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V' };
   const rankIcon = document.getElementById('rankIcon');
   const rankFallback = document.getElementById('rankFallback');
   const overlayBox = document.querySelector('.box');
@@ -116,7 +116,6 @@
   };
   const overlayId = overlayParams.get('streamer');
   const socket = io({
-    path: '/api/socket-io/socket.io',
     transports: ['websocket'],
     auth: { overlayId },
   });
